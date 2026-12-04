@@ -113,7 +113,43 @@ test('a daily log line left uncommitted by an interrupted run is dropped and the
     assert.equal(git(origin, 'rev-list', '--count', 'main'), '2')
     assert.equal(git(origin, 'show', 'main:daily.log'), '2026-12-04')
     assert.equal(git(repo, 'status', '--porcelain'), '')
+
+    fs.appendFileSync(path.join(repo, 'daily.log'), '2026-12-05\n')
+    const next = createStreak({ repo, atMinutes: 600, offsetMin: 180, notify: async () => assert.fail('no alert expected'), clock: () => now + 86400e3 })
+    await next.tick()
+    assert.equal(git(origin, 'show', 'main:daily.log'), '2026-12-04\n2026-12-05')
+    assert.equal(git(origin, 'rev-list', '--count', 'main'), '3')
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a daily log edited by hand or dirty next to other files is never dropped', async () => {
+  const { dir, origin, repo } = setup()
+  let now = at('2026-12-04T08:00:00Z')
+  const make = () => createStreak({ repo, atMinutes: 600, offsetMin: 180, notify: async () => {}, clock: () => now })
+  const errors = []
+  const log = console.error
+  console.error = (...a) => errors.push(a.join(' '))
+  try {
+    fs.writeFileSync(path.join(repo, 'daily.log'), 'my note\n')
+    git(repo, 'add', 'daily.log')
+    await make().tick()
+    assert.equal(fs.readFileSync(path.join(repo, 'daily.log'), 'utf8'), 'my note\n')
+    assert.equal(git(origin, 'rev-list', '--count', 'main'), '1')
+
+    git(repo, 'add', 'daily.log')
+    git(repo, 'commit', '--quiet', '-m', 'notes')
+    git(repo, 'push', '--quiet', 'origin', 'HEAD:main')
+    fs.appendFileSync(path.join(repo, 'daily.log'), '2026-11-29\n')
+    fs.writeFileSync(path.join(repo, 'index.html'), 'edited\n')
+    now += 16 * 60e3
+    await make().tick()
+    assert.equal(fs.readFileSync(path.join(repo, 'daily.log'), 'utf8'), 'my note\n2026-11-29\n')
+    assert.equal(git(origin, 'rev-list', '--count', 'main'), '2')
+    assert.match(errors.join('\n'), /uncommitted changes/)
+  } finally {
+    console.error = log
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
