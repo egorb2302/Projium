@@ -101,6 +101,23 @@ test('the streak never pushes another branch, uncommitted work or commits other 
   }
 })
 
+test('a daily log line left uncommitted by an interrupted run is dropped and the day still lands', async () => {
+  const { dir, origin, repo } = setup()
+  const now = at('2026-12-04T08:00:00Z')
+  const streak = createStreak({ repo, atMinutes: 600, offsetMin: 180, notify: async () => assert.fail('no alert expected'), clock: () => now })
+  try {
+    fs.writeFileSync(path.join(repo, 'daily.log'), '2026-11-29\n')
+    git(repo, 'add', 'daily.log')
+    fs.writeFileSync(path.join(repo, 'daily.log'), '2026-11-29\n2026-11-30\n')
+    await streak.tick()
+    assert.equal(git(origin, 'rev-list', '--count', 'main'), '2')
+    assert.equal(git(origin, 'show', 'main:daily.log'), '2026-12-04')
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a failed push is retried every 15 minutes and alerts once on the third failure, then lands', async () => {
   const { dir, origin, repo } = setup()
   const moved = `${origin}-away`
